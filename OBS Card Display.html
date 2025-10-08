@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<title>OBS Card Display</title>
+	<!-- OBS WS -->
+	<script src="https://cdn.jsdelivr.net/npm/obs-websocket-js"></script>
+	<!-- Tesseract -->
+	<script src='https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js'></script>
+	<style>
+		body {
+			background-color: #1e1e1e;
+			color: white;
+			font-size: 1.4rem;
+		}
+		button {
+			background-color: transparent;
+			font-size: 1.5rem;
+			transition: background-color 0.2s ease-in-out;
+		}
+		button.open {
+			background-color: #fd870065;
+		}
+		input {
+			margin-left: 1rem;
+			margin-bottom: 1rem;
+			padding: 0 0.5rem;
+			background-color: transparent;
+			border: none;
+			border-bottom: 2px solid white;
+			font-size: 1.4rem;
+			text-align: center;
+		}
+		img {
+			height: 300px;
+			cursor: pointer;
+			user-drag: none;
+			-webkit-user-drag: none;
+			-khtml-user-drag: none;
+			-moz-user-drag: none;
+			-o-user-drag: none;
+		}
+		.container {
+			display: grid;
+			grid-template-rows: 0fr;
+			grid-row: 1 / span 2;
+			transition: grid-template-rows 0.2s ease-in-out;
+		}
+		.container.open {
+			grid-template-rows: 1fr;
+		}
+		#OBSConnection,
+		#InputData {
+			margin-top: 1rem;
+			overflow: hidden;
+		}
+		#err_txt {
+			color: #fd8700;
+			margin-bottom: 1rem;
+		}
+		#_ip {
+			width: 15ch;
+		}
+		#_port {
+			width: 6ch;
+		}
+		#_transition_duration {
+			width: 6ch;
+		}
+		#_root_path {
+			width: 35ch;
+		}
+		#_search {
+			margin-top: 1rem;
+			width: clamp(35ch, 98%, 98%);
+			margin-left: auto;
+		}
+		#flex {
+			display: flex;
+			gap: 1rem;
+			flex-wrap: wrap;
+			margin-top: 1rem;
+		}
+		#header {
+			margin-top: 0.25rem;
+		}
+		u {
+			color: #fd8700d0;
+		}
+		.hide {
+			display: none;
+		}
+		#stat {
+			margin-left: 1rem;
+			text-wrap: nowrap;
+			display: inline-block;
+		}
+		#stat::before {
+			content: "Status: "
+		}
+	</style>
+</head>
+<body>
+	<div>
+		<button onclick="openDir()"> Load from folder </button>
+		<button onclick="reconnect()"> Reconnect to OBS</button>
+		<button id="btn_obs" onclick="OBSConnection.parentElement.classList.toggle('open');this.classList.toggle('open')"> OBS Connection Info </button>
+		<button id="btn_settings" onclick="InputData.parentElement.classList.toggle('open');this.classList.toggle('open')"> Settings </button>
+		<div id="stat">disconnected</div>
+	</div>
+	<div class="container">
+		<div id="OBSConnection">
+			<div id="err_txt" class="hide">! Connection Failed, check if OBS and OBS WebSocket server are running !</div>
+			<label for="_ip">IP:</label><input id="_ip" type="text" value="127.0.0.1"> <br>
+			<label for="_port">Port:</label><input id="_port" type="text" value="4455"> <br>
+			<label for="_password">Password:</label><input id="_password" type="text"> <br>
+			<button onclick="reconnect()"> Retry </button>
+		</div>
+	</div>
+	<div class="container">
+		<div id="InputData">
+			<label for="_input_name">Image element name in OBS:</label><input id="_input_name" type="text"> <br>
+			<label for="_transition_duration">Transition duration in ms (set to 0 if there is no transition): </label><input type="number" id="_transition_duration" min="0"> <br>
+			<label for="_root_path">Path to root folder:</label><input id="_root_path" type="text"> <br>
+			<u><i>Reconnect if you changed any settings</i></u>
+		</div>
+	</div>
+	<h2 id="header">Click 'Load from folder' to scan images</h2>
+	<button onclick="setVisible(false)"> Hide Current </button>
+	<button onclick="setVisible(true)"> Show Last Selected </button> <br>
+	<input id="_search" type="text" placeholder="Type to search ...">
+	<div id="flex">
+	</div>
+</body>
+<script>
+	// load
+	let savedata = JSON.parse(localStorage.getItem("savedata"))
+
+	window.addEventListener("DOMContentLoaded", () => {
+		if (savedata) {
+			_ip.value = savedata.ip
+			_port.value = savedata.port
+			_password.value = savedata.password
+			_input_name.value = savedata.input_name
+			_transition_duration.value = savedata.transition_duration
+			_root_path.value = savedata.root_path
+			connect()
+		}
+		else {
+			_ip.value = "127.0.0.1"
+			_port.value = "4455"
+			_password.value = ""
+			_input_name.value = ""
+			_transition_duration.value = 0
+			_root_path.value = ""
+			btn_settings.click()
+			btn_obs.click()
+		}
+	})
+
+	function saveData() {
+		localStorage.setItem("savedata", JSON.stringify({
+			ip,
+			port,
+			password,
+			input_name,
+			transition_duration,
+			root_path
+		}))
+	}
+
+	document.addEventListener("keydown", e => {
+		if (e.key != "s" && e.key != "S") return
+		if (document.activeElement.tagName == "INPUT") return
+		e.preventDefault()
+		_search.focus()
+	})
+
+	// FileSystem
+	const extensions = ["png", "jpg", "jpeg"]
+	let root_path
+	let dir_name
+
+	async function openDir() {
+		let dir_handle
+		try {
+			dir_handle = await window.showDirectoryPicker();
+		}
+		catch (e) {
+			console.log("FS failed")
+			return
+		}
+		if (!dir_handle) return
+		dir_name = dir_handle.name
+		await readDir(dir_handle, root_path);
+		header.innerHTML = ""
+	}
+
+	async function readDir(handle, current_path) {
+		current_path += "\\" + handle.name
+		for await (const entry of handle.values()) {
+			if (entry.kind != "file") {
+				readDir(entry, current_path)
+				continue
+			}
+			if (extensions.includes(entry.name.split(".").pop())) {
+				makeImg(entry, current_path)
+			}
+		}
+	}
+
+	async function makeImg(handle, path) {
+		const OCRworker = await Tesseract.createWorker("eng")
+		await OCRworker.setParameters({tessedit_char_whitelist: " -_+1234567890qwertyuiopasdfghjklzxcvbnmQWERTYUIOPASDFGHJKLZXCVBNM"})
+		const ocr = await OCRworker.recognize(await handle.getFile())
+		flex.innerHTML += `<img src="${path}\\${handle.name}" data-searchable="${handle.name.toLowerCase()} ${ocr.data.text.replaceAll("\n", " ").toLowerCase()}" onclick="showImg(this)">`
+		OCRworker.terminate()
+	}
+
+	_search.addEventListener("keyup", updateFilter)
+	function updateFilter() {
+		let searcharray = [...flex.children]
+		for (let keyword of _search.value.split(" ")) {
+			keyword = keyword.toLowerCase()
+			searcharray = searcharray.filter(img => {
+				if (img.dataset.searchable.includes(keyword)) {
+					img.classList.remove("hide")
+					return true
+				}
+				else {
+					img.classList.add("hide")
+					return false
+				}
+			})
+		}
+	}
+
+	// OBS
+	const obs = new OBSWebSocket();
+	let ip;
+	let port;
+	let password;
+	let input_name;
+	let transition_duration;
+
+	let connected = false;
+	let current_scene;
+	let current_input_id;
+	let visible;
+	// let transform;
+
+	async function connect() {
+		ip = _ip.value;
+		port = _port.value;
+		password = _password.value;
+		input_name = _input_name.value;
+		transition_duration = _transition_duration.value;
+
+		root_path = _root_path.value
+		try {
+			console.log("trying to connect")
+			const resp = await obs.connect(`ws://${ip}:${port}`, password);
+			console.log(resp)
+		} catch (e) {
+			console.log("Server dieded");
+			console.log(e);
+			connected = false;
+			err_txt.classList.remove("hide")
+			btn_obs.classList.add("open")
+			stat.innerHTML = "disconnected"
+			stat.style.setProperty("color", "red")
+			OBSConnection.parentElement.classList.add("open")
+			return
+		}
+		stat.innerHTML = "connected"
+		stat.style.setProperty("color", "green")
+		err_txt.classList.add("hide")
+		btn_obs.classList.remove("open")
+		OBSConnection.parentElement.classList.remove("open")
+		saveData()
+		console.log("Connected");
+		connected = true;
+
+		updateScene()
+		obs.on("CurrentProgramSceneChanged", updateScene)
+	}
+
+	async function reconnect() {
+		console.log("Reconnect called")
+		await obs.disconnect()
+		await connect()
+	}
+
+	async function updateScene(e) {
+		if (!e) e = await obs.call("GetCurrentProgramScene")
+		current_scene = e.sceneName
+		try {
+			current_input_id = (await obs.call("GetSceneItemId", {sceneName: current_scene, sourceName: input_name})).sceneItemId
+			visible = (await obs.call("GetSceneItemEnabled", {sceneName: current_scene, sceneItemId: current_input_id})).sceneItemEnabled
+			return true
+		} catch (e) {
+			console.log("Input not found in current scene")
+			current_input_id = null
+			return false
+		}
+	}
+
+	async function showImg(img) {
+		if (!connected) return
+		if (visible) await setVisible(false)
+		await obs.call("SetInputSettings", {inputName: input_name, inputSettings: {
+			file: `${img.getAttribute("src")}`
+		}})
+		await setVisible(true)
+	}
+
+	async function setVisible(vis) {
+		if (!connected || !current_input_id) return
+		visible = vis
+		obs.call("SetSceneItemEnabled", {sceneName: current_scene, sceneItemId: current_input_id, sceneItemEnabled: vis})
+		await wait(transition_duration);
+	}
+
+	function wait(ms) {
+		return new Promise(resolve => setTimeout(resolve, ms))
+	}
+</script>
+</html>
