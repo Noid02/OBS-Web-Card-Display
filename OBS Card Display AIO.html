@@ -226,7 +226,7 @@
 		const OCRworker = await Tesseract.createWorker("eng")
 		await OCRworker.setParameters({tessedit_char_whitelist: " -_+1234567890qwertyuiopasdfghjklzxcvbnmQWERTYUIOPASDFGHJKLZXCVBNM"})
 		const ocr = await OCRworker.recognize(await handle.getFile())
-		flex.innerHTML += `<img src="${path}\\${handle.name}" data-searchable="${handle.name.toLowerCase()} ${ocr.data.text.replaceAll("\n", " ").toLowerCase()}" onclick="showImg(this)">`
+		flex.innerHTML += `<img tabindex="0" src="${path}\\${handle.name}" data-searchable="${handle.name.toLowerCase()} ${ocr.data.text.replaceAll("\n", " ").toLowerCase()}" onclick="showImg(this)">`
 		OCRworker.terminate()
 	}
 
