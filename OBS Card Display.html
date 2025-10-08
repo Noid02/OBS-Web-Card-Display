@@ -171,10 +171,17 @@
 	}
 
 	document.addEventListener("keydown", e => {
-		if (e.key != "s" && e.key != "S") return
-		if (document.activeElement.tagName == "INPUT") return
-		e.preventDefault()
-		_search.focus()
+		switch (e.key) {
+			case "s":
+			case "S":
+				if (document.activeElement.tagName == "INPUT") return
+				e.preventDefault()
+				_search.focus()
+				break
+			case "Enter":
+				if (document.activeElement.tagName == "IMG") document.activeElement.click()
+				break
+		}
 	})
 
 	// FileSystem
